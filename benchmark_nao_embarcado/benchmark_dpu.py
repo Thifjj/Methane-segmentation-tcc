@@ -161,6 +161,10 @@ def executar(args, medidor_class, medir_energia):
     patches_per_image = (512 // args.patch_size) ** 2
     if not 1 <= args.patch_batch_size <= patches_per_image:
         raise ValueError("Batch de patches fora do intervalo valido.")
+    # Batch de imagens: junta B imagens 512x512 inteiras em uma chamada do modelo.
+    image_batch = args.image_batch_size
+    if image_batch < 1 or (image_batch > 1 and (args.patch_size != 512 or args.patch_batch_size != 1)):
+        raise ValueError("--image-batch-size > 1 exige --patch-size 512 e --patch-batch-size 1.")
     device = torch.device("cuda" if args.device in ("cuda", "gpu") else "cpu")
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA solicitada, mas indisponivel.")
@@ -189,6 +193,8 @@ def executar(args, medidor_class, medir_energia):
                             qplume=qplume))
     if "difficulty" not in df:
         raise ValueError("O protocolo oficial exige a coluna difficulty.")
+    # Lotes na ordem do CSV; o ultimo pode ficar incompleto (len(df) % image_batch).
+    lotes = [list(range(i, min(i + image_batch, len(df)))) for i in range(0, len(df), image_batch)]
     checkpoint = PROJECT_ROOT / "Modelos_treinados" / MODEL_REGISTRY[args.attention_dpu][1]
     if args.attention_dpu == "attentiongates_dpu_bce_artigo":
         checkpoint = PROJECT_ROOT / "Modelos_treinados/Modelo_artigo/UNetMobileNetV3AttentionGatesDPU_BCE_mag1c_rgb.pth"
@@ -202,7 +208,8 @@ def executar(args, medidor_class, medir_energia):
         model = load_model(args.attention_dpu, device)
     normalizer = DataNormalizer(list(products)).eval()
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    output = Path(args.output_dir) / f"{args.attention_dpu}_{args.dataset}_{device.type}_{run_id}"
+    sufixo_batch = f"_b{image_batch}" if image_batch > 1 else ""
+    output = Path(args.output_dir) / f"{args.attention_dpu}_{args.dataset}_{device.type}{sufixo_batch}_{run_id}"
     output.mkdir(parents=True, exist_ok=False)
     metadata = dict(modelo=args.attention_dpu, run_id=run_id, csv_dataset=str(dataset_csv),
                     dataset=args.dataset, device=device.type, precisao="FP32", checkpoint=str(checkpoint),
@@ -210,8 +217,10 @@ def executar(args, medidor_class, medir_energia):
                     checkpoint_sha256=checkpoint_hash, csv_sha256=file_sha256(dataset_csv),
                     imagens=len(df), imagem_altura=512, imagem_largura=512,
                     tamanho_patch=args.patch_size, patches_por_imagem=patches_per_image,
-                    patch_batch_size=args.patch_batch_size, ordem_canais=",".join(p.removeprefix("TOA_AVIRIS_").removesuffix("nm") for p in products),
-                    unidade="imagem_512x512", protocolo="pytorch_sequencial", runners=0,
+                    patch_batch_size=args.patch_batch_size, image_batch_size=image_batch,
+                    lotes=len(lotes), ultimo_lote=len(lotes[-1]), ordem_canais=",".join(p.removeprefix("TOA_AVIRIS_").removesuffix("nm") for p in products),
+                    unidade="imagem_512x512" if image_batch == 1 else f"lote_{image_batch}_imagens_512x512",
+                    protocolo="pytorch_sequencial", runners=0,
                     instancias_modelo=1, threads_pytorch=args.num_threads,
                     cpus_permitidas=len(os.sched_getaffinity(0)),
                     workers_pre=1, workers_pos=1, slots_por_runner=0,
@@ -223,25 +232,32 @@ def executar(args, medidor_class, medir_energia):
                     gpu=torch.cuda.get_device_name(device) if device.type == "cuda" else "n/a",
                     pytorch_versao=str(torch.__version__), cuda_versao=torch.version.cuda,
                     normalizacao={p: dict(fator=1750 if p == "mag1c" else 60, clip=[0, 2]) for p in products},
-                    model_only_entradas="primeiras_4_preparadas_reutilizadas",
+                    model_only_entradas="primeiras_4_preparadas_reutilizadas" if image_batch == 1
+                    else f"primeiras_{image_batch}_preparadas_reutilizadas_em_lote",
                     e2e_exclui="label,metricas,escrita_csv", status="em_execucao")
     (output / "config.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False))
     escrever_csv(output / "amostras.csv", records)
-    print(f"{args.attention_dpu}: {len(df)} imagens; {device}; FP32; patch {args.patch_size}; batch {args.patch_batch_size}", flush=True)
+    print(f"{args.attention_dpu}: {len(df)} imagens; {device}; FP32; patch {args.patch_size}; batch {args.patch_batch_size}; batch de imagens {image_batch}", flush=True)
 
     def sync():
         if device.type == "cuda":
             torch.cuda.synchronize(device)
 
     prepared = [preparar_entrada(inputs_dataset[i]["input"].unsqueeze(0), normalizer,
-                                args.patch_size).to(device) for i in range(min(4, len(df)))]
+                                args.patch_size).to(device) for i in range(min(max(4, image_batch), len(df)))]
+    if image_batch > 1:
+        # Um unico tensor [B,4,512,512], reutilizado no model_only (mesma ideia das 4 entradas do batch 1).
+        prepared_lote = torch.cat(prepared[:image_batch], dim=0)
     medidor = medidor_class(device)
     sampling = None
     perf_rows, stage_rows, sample_rows, energy_rows = [], [], [], []
     try:
         with torch.inference_mode():
             for _ in range(args.warmup):
-                inferir(model, prepared[0], args.patch_batch_size)
+                if image_batch == 1:
+                    inferir(model, prepared[0], args.patch_batch_size)
+                else:
+                    inferir(model, prepared_lote, prepared_lote.shape[0])
             sync()
             if device.type == "cuda":
                 torch.cuda.reset_peak_memory_stats(device)
@@ -250,9 +266,37 @@ def executar(args, medidor_class, medir_energia):
                 timings = []
                 sampling = iniciar_energia(medidor)
                 start = time.perf_counter()
-                for i in range(len(df)):
+                for i, idx in enumerate(lotes if image_batch > 1 else [[k] for k in range(len(df))]):
                     t0 = time.perf_counter()
-                    if mode == "model_only":
+                    if image_batch > 1 and mode == "model_only":
+                        inferir(model, prepared_lote[:len(idx)], len(idx))
+                        sync()
+                        t1 = time.perf_counter()
+                        durations = dict.fromkeys(ESTAGIOS, 0.0)
+                        durations.update(inferencia=(t1-t0)*1000, latencia_total=(t1-t0)*1000)
+                        sample_index = idx[0]
+                    elif image_batch > 1:
+                        image = torch.cat([inputs_dataset[k]["input"].unsqueeze(0) for k in idx], dim=0)
+                        t1 = time.perf_counter()
+                        patches = torch.cat([preparar_entrada(image[n:n+1], normalizer, args.patch_size)
+                                             for n in range(len(idx))], dim=0)
+                        t2 = time.perf_counter()
+                        patches = patches.to(device)
+                        sync()
+                        t3 = time.perf_counter()
+                        logits_patches = inferir(model, patches, len(idx))
+                        sync()
+                        t4 = time.perf_counter()
+                        # Patch 512: a saida ja e [B,1,512,512]; reconstruir() so valida a geometria.
+                        logits = torch.cat([reconstruir(o, args.patch_size)
+                                            for o in logits_patches.cpu().split(1)], dim=0)
+                        t5 = time.perf_counter()
+                        mask = logits > 0
+                        t6 = time.perf_counter()
+                        durations = dict(zip(ESTAGIOS, [(t1-t0)*1000, (t2-t1)*1000, (t3-t2)*1000,
+                                                      (t4-t3)*1000, (t5-t4)*1000, (t6-t5)*1000, (t6-t0)*1000]))
+                        sample_index = idx[0]
+                    elif mode == "model_only":
                         inferir(model, prepared[i % len(prepared)], args.patch_batch_size)
                         sync()
                         t1 = time.perf_counter()
@@ -280,19 +324,24 @@ def executar(args, medidor_class, medir_energia):
                     timings.append(durations)
                     sample_rows.append(dict(modelo=args.attention_dpu, run_id=run_id, modo=mode,
                                             trabalho=i, indice_amostra=sample_index, id=records[sample_index]["id"],
+                                            **({} if image_batch == 1 else dict(
+                                                tamanho_lote=len(idx), lote_incompleto=len(idx) < image_batch,
+                                                ids=";".join(records[k]["id"] for k in idx))),
                                             **{k+"_ms": v for k, v in durations.items()}))
                 duration = time.perf_counter() - start
                 measures = finalizar_energia(medidor, sampling, medir_energia)
                 sampling = None
                 stats = {s: estatisticas([t[s] for t in timings]) for s in ESTAGIOS}
                 latency = stats["latencia_total"]
+                # Com batch > 1, os tempos em timings sao por lote; vazao e energia seguem por imagem (len(df)).
                 perf = dict(metadata, modo=mode, inferencias=len(df),
                             **resumir_energia_cpu(measures, len(df)),
                             **(resumir_energia_cpu_gpu(measures, len(df)) if device.type == "cuda" else {}),
                             entradas_preparadas=len(prepared) if mode == "model_only" else 0,
                             duracao_s=duration, throughput_fps=len(df)/duration,
-                            fps_latencia=1000/latency["media_ms"],
-                            execucoes_modelo=len(df)*((patches_per_image+args.patch_batch_size-1)//args.patch_batch_size),
+                            fps_latencia=(len(df)/len(timings))*1000/latency["media_ms"],
+                            latencia_media_por_imagem_ms=latency["media_ms"]*len(timings)/len(df),
+                            execucoes_modelo=len(lotes) if image_batch > 1 else len(df)*((patches_per_image+args.patch_batch_size-1)//args.patch_batch_size),
                             vram_pico_mb=torch.cuda.max_memory_allocated(device)/2**20 if device.type == "cuda" else 0,
                             **{"latencia_"+{"minimo_ms": "min_ms", "maximo_ms": "max_ms",
                                            "desvio_padrao_ms": "desvio_ms"}.get(k, k): v
@@ -320,7 +369,7 @@ def executar(args, medidor_class, medir_energia):
                                             trilho="", status="indisponivel", amostras=0, energia_j="",
                                             energia_por_inferencia_j="", media_w="", minima_w="", maxima_w="", duracao_s="",
                                             metodo="diferenca_contadores_intervalos_200ms", unidade="imagem_512x512"))
-                print(f"{mode}: {perf['throughput_fps']:.3f} imagens/s; {latency['media_ms']:.3f} ms/imagem", flush=True)
+                print(f"{mode}: {perf['throughput_fps']:.3f} imagens/s; {perf['latencia_media_por_imagem_ms']:.3f} ms/imagem", flush=True)
                 print(f"CPU {mode}: potencia media = {perf['cpu_potencia_media_w']:.3f} W; "
                       f"energia/inferencia = {perf['cpu_energia_por_inferencia_j']:.6f} J; "
                       f"status = {perf['cpu_energia_status']}", flush=True)
@@ -398,6 +447,8 @@ def argumentos(argv=None):
     parser.add_argument("--num-threads", type=int, default=4)
     parser.add_argument("--patch-size", type=int, choices=(128, 512), default=128)
     parser.add_argument("--patch-batch-size", type=int, default=1)
+    parser.add_argument("--image-batch-size", type=int, default=1,
+                        help="Imagens 512x512 por chamada do modelo (exige --patch-size 512). 1 = protocolo do artigo.")
     parser.add_argument("--output-dir", default=str(Path(__file__).parent / "resultados_dpu"))
     return parser.parse_args(argv)
 
