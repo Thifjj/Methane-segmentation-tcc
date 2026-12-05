@@ -1,0 +1,28 @@
+
+### 2026-12-03T19:58:47 /media/jacques/games/Laboratorio_LEDS/Methane-segmentation-tcc/.venv/bin/python -u -m benchmark_nao_embarcado.repetir_benchmark --um-run --modelo mobilenet_v3_dpu_focaldice_artigo --device cuda --saida /media/jacques/games/Laboratorio_LEDS/Methane-segmentation-tcc/benchmark_nao_embarcado/resultados_repeticoes/lote_20261203_192032/rep3 --data-root /media/jacques/games/Datasets/test/STARCOP_test
+Verificação concluída! 342 amostras válidas selecionadas após verificar 342 de 342 linhas.
+/media/jacques/games/Laboratorio_LEDS/Methane-segmentation-tcc/.venv/lib/python3.10/site-packages/torchvision/models/_utils.py:208: UserWarning: The parameter 'pretrained' is deprecated since 0.13 and may be removed in the future, please use 'weights' instead.
+  warnings.warn(
+/media/jacques/games/Laboratorio_LEDS/Methane-segmentation-tcc/.venv/lib/python3.10/site-packages/torchvision/models/_utils.py:223: UserWarning: Arguments other than a weight enum or `None` for 'weights' are deprecated since 0.13 and may be removed in the future. The current behavior is equivalent to passing `weights=None`.
+  warnings.warn(msg)
+mobilenet_v3_dpu_focaldice_artigo: 342 imagens; cuda; FP32; patch 512; batch 1; batch de imagens 1
+Medindo model_only...
+model_only: 262.640 imagens/s; 3.800 ms/imagem
+CPU model_only: potencia media = 56.840 W; energia/inferencia = 0.216659 J; status = ok
+CPU+GPU model_only: potencia media = 125.069 W; energia/inferencia = 0.476726 J; status = ok
+Medindo end_to_end...
+end_to_end: 48.121 imagens/s; 20.770 ms/imagem
+CPU end_to_end: potencia media = 66.462 W; energia/inferencia = 1.381421 J; status = ok
+CPU+GPU end_to_end: potencia media = 111.073 W; energia/inferencia = 2.308646 J; status = ok
+Validando separadamente: relatorio bruto e validacao_oficial...
+Validacao: 50/342
+Validacao: 100/342
+Validacao: 150/342
+Validacao: 200/342
+Validacao: 250/342
+Validacao: 300/342
+Validacao: 342/342
+Calculando AUPRC global do relatorio bruto...
+Bruto: F1=0.500304; IoU=0.333603; AUPRC=0.534309
+Oficial: F1=0.495408; IoU=0.329264; AUPRC=0.413712
+Resultados: /media/jacques/games/Laboratorio_LEDS/Methane-segmentation-tcc/benchmark_nao_embarcado/resultados_repeticoes/lote_20261203_192032/rep3/mobilenet_v3_dpu_focaldice_artigo_test_cuda_20261203_195850_218291

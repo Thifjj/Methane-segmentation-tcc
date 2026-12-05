@@ -467,3 +467,180 @@ driver NVIDIA e a versão CUDA do ambiente.
 
 Confirme a existência de `folder`, `has_plume` e `qplume`. Para amostras com
 `has_plume=true`, `qplume` não pode estar vazio.
+
+## Repetições do benchmark (blocos para colar no terminal)
+
+Os títulos abaixo são só nomes dos blocos, não arquivos. Cada bloco está completo: cole inteiro no terminal, sem editar.
+
+### repetir_benchmark (4 threads, CPU + GPU, 3 repetições)
+
+Roda os 5 modelos em um lote novo de `resultados_repeticoes/` (cerca de 40 min). Depois cole o bloco `agregar_repeticoes`.
+
+```bash
+cd /media/jacques/games/Laboratorio_LEDS/Methane-segmentation-tcc
+{
+sudo chmod a+r /sys/class/powercap/intel-rapl:0/energy_uj
+THREADS=4
+DEVICES="cpu cuda"
+LOTE=benchmark_nao_embarcado/resultados_repeticoes/lote_$(date +%Y%m%d_%H%M%S)
+mkdir -p "$LOTE/logs"
+echo '{"repeticoes": 3}' > "$LOTE/plano.json"
+for r in 1 2 3; do
+for d in $(echo $DEVICES); do
+for m in hyperstarcop mobilenet_v3_dpu_bce_artigo mobilenet_v3_dpu_focaldice_artigo attentiongates_dpu_bce_artigo attentiongates_dpu_focaldice_artigo; do
+echo "===== rep$r $d $m ($THREADS threads)"
+systemd-inhibit --what=sleep:idle --why=benchmark .venv/bin/python -u - \
+  --attention-dpu $m --device $d --dataset test --data-root /media/jacques/games/Datasets/test/STARCOP_test \
+  --num-threads $THREADS --patch-size 512 --patch-batch-size 1 --image-batch-size 1 \
+  --warmup 10 --align-corners false --limit 0 --output-dir "$LOTE/rep$r" <<'PY' 2>&1 | tee "$LOTE/logs/rep${r}_${m}_${d}.log"
+from benchmark_nao_embarcado import model_loader as ml
+for alias, arquivo in {
+    "mobilenet_v3_dpu_bce_artigo": "Mobile_Net_v3_BCELoss_mag1c_rgb.pth",
+    "mobilenet_v3_dpu_focaldice_artigo": "MobileNet_v3_FocalDiceLoss_mag1c_rgb.pth",
+    "attentiongates_dpu_focaldice_artigo": "UnetMobilenetV3AttentionGates_dpu_FocalDiceLoss_mag1c_rgb.pth",
+}.items():
+    ml.NOVOS_MODELOS[alias] = (ml.NOVOS_MODELOS[alias][0], "Modelo_artigo/" + arquivo)
+from benchmark_nao_embarcado import benchmark_dpu as b
+from benchmark_nao_embarcado.energia import MedidorEnergia, medir_energia
+b.executar(b.argumentos(), MedidorEnergia, medir_energia)
+PY
+done
+done
+done
+echo "Lote: $LOTE"
+}
+```
+
+### rodar_cpu_12threads (12 threads, só CPU, 3 repetições)
+
+Roda os 5 modelos em um lote novo de `resultados_cpu_12threads/` (cerca de 30 min). Depois cole o bloco `agregar_repeticoes` com a linha de 12 threads.
+
+```bash
+cd /media/jacques/games/Laboratorio_LEDS/Methane-segmentation-tcc
+{
+sudo chmod a+r /sys/class/powercap/intel-rapl:0/energy_uj
+THREADS=12
+DEVICES="cpu"
+LOTE=benchmark_nao_embarcado/resultados_cpu_12threads/lote_cpu12threads_$(date +%Y%m%d_%H%M%S)
+mkdir -p "$LOTE/logs"
+echo '{"repeticoes": 3}' > "$LOTE/plano.json"
+for r in 1 2 3; do
+for d in $(echo $DEVICES); do
+for m in hyperstarcop mobilenet_v3_dpu_bce_artigo mobilenet_v3_dpu_focaldice_artigo attentiongates_dpu_bce_artigo attentiongates_dpu_focaldice_artigo; do
+echo "===== rep$r $d $m ($THREADS threads)"
+systemd-inhibit --what=sleep:idle --why=benchmark .venv/bin/python -u - \
+  --attention-dpu $m --device $d --dataset test --data-root /media/jacques/games/Datasets/test/STARCOP_test \
+  --num-threads $THREADS --patch-size 512 --patch-batch-size 1 --image-batch-size 1 \
+  --warmup 10 --align-corners false --limit 0 --output-dir "$LOTE/rep$r" <<'PY' 2>&1 | tee "$LOTE/logs/rep${r}_${m}_${d}.log"
+from benchmark_nao_embarcado import model_loader as ml
+for alias, arquivo in {
+    "mobilenet_v3_dpu_bce_artigo": "Mobile_Net_v3_BCELoss_mag1c_rgb.pth",
+    "mobilenet_v3_dpu_focaldice_artigo": "MobileNet_v3_FocalDiceLoss_mag1c_rgb.pth",
+    "attentiongates_dpu_focaldice_artigo": "UnetMobilenetV3AttentionGates_dpu_FocalDiceLoss_mag1c_rgb.pth",
+}.items():
+    ml.NOVOS_MODELOS[alias] = (ml.NOVOS_MODELOS[alias][0], "Modelo_artigo/" + arquivo)
+from benchmark_nao_embarcado import benchmark_dpu as b
+from benchmark_nao_embarcado.energia import MedidorEnergia, medir_energia
+b.executar(b.argumentos(), MedidorEnergia, medir_energia)
+PY
+done
+done
+done
+echo "Lote: $LOTE"
+}
+```
+
+### agregar_repeticoes (média e desvio)
+
+Grava ou regrava `resumo/*.csv` (média e desvio amostral, n-1) no lote mais recente de `resultados_repeticoes/`.
+
+```bash
+cd /media/jacques/games/Laboratorio_LEDS/Methane-segmentation-tcc
+LOTE=$(ls -d benchmark_nao_embarcado/resultados_repeticoes/lote_* | tail -1)
+# para o lote de 12 threads, use no lugar:
+# LOTE=$(ls -d benchmark_nao_embarcado/resultados_cpu_12threads/lote_cpu12threads_* | tail -1)
+echo "Agregando: $LOTE"
+.venv/bin/python -B - "$LOTE" <<'EOF'
+import sys
+import json
+import re
+from pathlib import Path
+
+import pandas as pd
+
+CHAVE = ["modelo", "device", "modo"]
+DESEMPENHO = re.compile(
+    r"^(throughput_fps|fps_latencia|duracao_s|vram_pico_mb|latencia_.*_ms|.*_media_ms|"
+    r"(cpu|gpu|cpu_gpu)_(potencia_media_w|energia_j|energia_por_inferencia_j))$")
+QUALIDADE = ["tp", "fp", "fn", "tn", "precision", "recall", "f1_global", "f1_strong_plume",
+             "f1_weak_plume", "iou", "auprc", "fpr", "fpr_sem_pluma", "fpr_tile", "acuracia"]
+# Devem ser identicos entre as repeticoes do mesmo modelo/dispositivo.
+FIXOS = ["checkpoint_sha256", "csv_sha256", "imagens", "threads_pytorch", "warmup", "tamanho_patch",
+         "patch_batch_size", "pytorch_versao", "cuda_versao", "linux_kernel"]
+
+
+def media_desvio(df, chave, colunas):
+    linhas = []
+    for valores, grupo in df.groupby(chave, sort=True):
+        linha = dict(zip(chave, valores), n_repeticoes=len(grupo))
+        for coluna in colunas:
+            serie = pd.to_numeric(grupo[coluna], errors="coerce")
+            if serie.isna().all():
+                linha[coluna + "_media"] = linha[coluna + "_desvio"] = float("nan")
+                continue
+            linha[coluna + "_media"] = serie.mean(skipna=False)
+            linha[coluna + "_desvio"] = serie.std(ddof=1, skipna=False)
+        linhas.append(linha)
+    return pd.DataFrame(linhas)
+
+
+def agregar(lote):
+    runs, estagios, qualidade = [], [], []
+    for config_path in sorted(lote.glob("rep*/*/config.json")):
+        pasta = config_path.parent
+        config = json.loads(config_path.read_text())
+        if config.get("status") != "concluido":
+            print(f"Ignorado (incompleto): {pasta}")
+            continue
+        rep = int(pasta.parent.name.removeprefix("rep"))
+        base = dict(repeticao=rep, device=config["device"])
+        geral = pd.read_csv(pasta / "benchmark_geral.csv").assign(**base, pasta=str(pasta.relative_to(lote)))
+        runs.append(geral)
+        estagios.append(pd.read_csv(pasta / "benchmark_estagios.csv").assign(**base))
+        oficial = pd.read_csv(pasta / "validacao_oficial" / "metricas_globais.csv").assign(**base, modo="validacao_oficial")
+        qualidade.append(oficial)
+    if not runs:
+        raise SystemExit(f"Nenhum run concluido em {lote}")
+    runs, estagios, qualidade = (pd.concat(x, ignore_index=True) for x in (runs, estagios, qualidade))
+    duplicados = runs[runs.duplicated(CHAVE + ["repeticao"], keep=False)]
+    if not duplicados.empty:
+        raise SystemExit("Mais de um run concluido na mesma repeticao:\n" +
+                         duplicados[CHAVE + ["repeticao", "pasta"]].to_string(index=False))
+
+    plano = lote / "plano.json"
+    esperado = json.loads(plano.read_text())["repeticoes"] if plano.is_file() else 3
+    for valores, grupo in runs.groupby(CHAVE):
+        if len(grupo) != esperado:
+            print(f"AVISO {valores}: {len(grupo)} de {esperado} repeticoes.")
+        for coluna in FIXOS:
+            if coluna in grupo and grupo[coluna].astype(str).nunique() > 1:
+                print(f"AVISO {valores}: '{coluna}' difere entre repeticoes.")
+        for coluna in ("cpu_energia_status",) + (("gpu_energia_status",) if valores[1] == "cuda" else ()):
+            if coluna not in grupo or not (grupo[coluna] == "ok").all():
+                print(f"AVISO {valores}: {coluna} diferente de 'ok' em alguma repeticao.")
+
+    saida = lote / "resumo"
+    saida.mkdir(exist_ok=True)
+    runs.to_csv(saida / "runs.csv", index=False)
+    media_desvio(runs, CHAVE, [c for c in runs.columns if DESEMPENHO.match(c)]).to_csv(
+        saida / "desempenho.csv", index=False)
+    media_desvio(estagios, CHAVE + ["estagio"],
+                 ["media_ms", "mediana_ms", "p95_ms", "p99_ms"]).to_csv(saida / "estagios.csv", index=False)
+    media_desvio(qualidade, ["modelo", "device", "modo"], QUALIDADE).to_csv(
+        saida / "qualidade.csv", index=False)
+    print(f"Resumo gravado em {saida}")
+
+
+agregar(Path(sys.argv[1]).resolve())
+EOF
+```
