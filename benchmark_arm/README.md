@@ -295,3 +295,19 @@ batch 1/3/16, grupos divergentes de `has_plume`, abertura, AP/PR, merge de
 35 imagens, hashes, schemas CSV, datasets sem positivos e proteção das saídas.
 Os ONNX e o pacote de entrega ficam localmente, ignorados pelo Git; os
 Os metadados acompanham o próprio ONNX, sem arquivos JSON auxiliares.
+
+## SegFormer-B0 (align_corners=False)
+
+Exportação dos 4 SegFormer-B0 DPU novos (mesmas classes e checkpoints dos xmodels de `compiled_segformer/`), FP32, `[1,4,512,512]`:
+
+```bash
+for m in segformer_dpu_bce segformer_dpu_focaldice segformer_attgate_dpu_bce segformer_attgate_dpu_focaldice; do
+  venv/bin/python benchmark_arm/exportar_to_onnx/scripts/exportar.py --model $m --verify --verify-atol 0.0002
+done
+```
+
+Os ONNX saem em `exportar_to_onnx/modelos_convertidos_onnx/<nome>.onnx` (ordem de canais `mag1c,460,550,640` (RGB, como no treino) nos metadados). Na placa:
+
+```bash
+./benchmark_arm --model ../exportar_to_onnx/modelos_convertidos_onnx/segformer_dpu_bce.onnx --dataset /home/root/thiago/STARCOP_test --threads 4
+```

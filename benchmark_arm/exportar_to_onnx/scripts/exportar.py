@@ -30,6 +30,11 @@ MODELOS = {
     "skip": ("Modelos.UNet_SkipConnections:UNetElementWise", "UNET_SkipConnections_mag1c_rgb.pth"),
     "resnet34": ("Modelos.UNet_ResNet34:UNetResNet34", "UNet_ResNet34_mag1c_rgb.pth"),
     "segformer": ("Modelos.UNet_SegFormer:SegFormerB0", "UNet_SegFormer_mag1c_rgb.pth"),
+    # SegFormer-B0 novos (align_corners=False), mesmas classes/checkpoints dos xmodels de VitisAI/build/vitis_ai/compiled_segformer/
+    "segformer_dpu_bce": ("Modelos.UNet_SegFormer_DPU:SegFormerB0_DPU", "UNet_SegFormer_DPU_BCE_mag1c_rgb.pth"),
+    "segformer_dpu_focaldice": ("Modelos.UNet_SegFormer_DPU:SegFormerB0_DPU", "UNet_SegFormer_DPU_FD_mag1c_rgb.pth"),
+    "segformer_attgate_dpu_bce": ("Modelos.UNet_SegFormer_AttentionGates_DPU:SegFormerB0_Attention_DPU", "UNet_SegFormer_AttGate_DPU_BCE_mag1c_rgb.pth"),
+    "segformer_attgate_dpu_focaldice": ("Modelos.UNet_SegFormer_AttentionGates_DPU:SegFormerB0_Attention_DPU", "UNet_SegFormer_AttGate_DPU_FD_mag1c_rgb.pth"),
     "hyperstarcop": ("Modelos.HyperStarcop_oficial:carregar_hyperstarcop", "HyperSTARCOP_oficial/final_checkpoint_model.ckpt"),
     "attention_gates": ("Modelos.UNet_AttentionGates:UNetAttentionGates", None),
     "attentiongates_dpu_easy_remaining": ("Modelos.UNet_MobileNetV3_AttentionGates_DPU:UNetMobileNetV3AttentionGatesDPU", "UnetMobilenetV3AttentionGates_dpu_easy_remaining_mag1c_rgb.pth"),
@@ -73,7 +78,8 @@ def exportar(nome, especificacao, checkpoint, destino, patch_size=512, dynamic_b
         )
     graph = onnx.load(str(destino))
     onnx.checker.check_model(graph, full_check=True)
-    rgb = classe in {"UNetMobileNetV3", "UNetMobileNetV3_dpu", "UNetMobileNetV3AttentionGates", "UNetMobileNetV3AttentionGatesDPU"}
+    rgb = classe in {"UNetMobileNetV3", "UNetMobileNetV3_dpu", "UNetMobileNetV3AttentionGates", "UNetMobileNetV3AttentionGatesDPU",
+                      "SegFormerB0_DPU", "SegFormerB0_Attention_DPU"}
     metadata = dict(modelo=nome, arquitetura=especificacao, checkpoint=str(checkpoint.resolve()),
                     checkpoint_sha256=sha256(checkpoint), parametros=sum(p.numel() for p in modelo.parameters()),
                     ordem_canais="mag1c,460,550,640" if rgb else "mag1c,640,550,460",

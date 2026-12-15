@@ -523,3 +523,17 @@ PY
 A conferência dos hashes e dos grafos comprova a restauração dos artefatos.
 A execução real dos modelos e a coleta dos sensores devem ser conferidas
 na ZCU104 com os comandos acima.
+
+## SegFormer-B0 (align_corners=False)
+
+Os quatro xmodels SegFormer-B0 DPU compilados para a ZCU104 (`DPUCZDX8G_ISA1_B4096`) ficam em
+`VitisAI/build/vitis_ai/compiled_segformer/<nome>/<nome>.xmodel`: `segformer_dpu_bce`,
+`segformer_dpu_focaldice`, `segformer_attgate_dpu_bce` e `segformer_attgate_dpu_focaldice`.
+O `benchmark_vitis` roda um xmodel por vez, com a configuração padrão (sem busca de configuração), e aceita esses
+xmodels sem mudança (entrada 512x512x4 INT8, saída 512x512x1; canais `mag1c,640,550,460`). Basta chamá-lo uma vez por modelo:
+
+```bash
+for m in segformer_dpu_bce segformer_dpu_focaldice segformer_attgate_dpu_bce segformer_attgate_dpu_focaldice; do
+  ./benchmark_vitis --model /home/root/thiago/benchmark/modelos/segformer/$m/$m.xmodel --dataset /home/root/thiago/STARCOP_test
+done
+```
